@@ -67,11 +67,68 @@ to handle access to the two ETS tables. The recently added
 experimental version, the `exp_serverless` branch, lets all the
 clients access the tables directly.
 
+## The Mechanics of Tuple spaces (and `espace`)
+
+The tuple space (TS) paradigm uses tuples of various shapes and sizes
+as the central tool for performing computations by concurrent
+actors/workers. The tuples are kept in an associative store where the
+worker processes can input and output tuples as the need
+arises. Worker processes can appear and disappear as the need arises.
+
+To use a human analogy, one can imagine the tuples as post-it notes
+and the associative store as a large wall. Workers can stick (`out`)
+notes on the wall for others to take (`in`/`inp`/`rd`/`rdp`), who in
+turn may stick other notes as needed. A worker can appear (`eval`) out
+of nowhere, actually workers are created by other workers, with a note
+that contains one or more expressions (a tuple), the new worker will
+then evaluate the expressions replacing them with the result, and then
+post the resulting note on the wall. There may be some workers that
+just monitor the wall for specific patterns of tuples/notes, once they
+see one, they will take the note and carry out whatever work they
+should perform with it.
+
+One last example, imagine a busy restaurant, an order from a table
+arrives in the kitchen. The person who picks the order, shouts out its
+contents. The chef in charge of the soup will be listening for the
+soup orders and react accordingly, the one in charge of the salads
+will be listening for the salad orders, etc. Once all the food is
+ready, the whole order is delivered to the customer by the waiter, who
+would be watching out for the complete order.
+
+With `espace`, there are operations for outputting tuples to the TS,
+operations for inputting (blocking and non-blocking) from the TS, and
+operations for evaluating and outputting a tuple with
+functions/expression.
+
+Some small examples:
+
+* add a tuple to the TS:
+
+	> espace:out({addme, 1, 2}).
+
+* wait for a tuple, and process it, and output the result to the TS
+  (yes, the syntax is all plumbing and no porcelain!)
+
+	  > {[X,Y], _} = espace:in({addme, '$1', '$2'}).
+	  > espace:out({sum, X, Y, X+Y}).
+
+    Note that the above two lines can be part of a loop in a worker
+    process that runs in the background.
+
+* evaluate and output a tuple, note that the evaluation is performed
+  in a separate erlang process:
+
+```
+	> X = 1.
+	> Y = 2.
+	> espace:eval({sum, X, Y, fun () -> X+Y end}).
+```
+
 ## Client API Library
 
 The `espace` module can be used to perform the six operations. The
-functions in turn call their corrosponding function in `tspool_srv` or
-`wkpool_srv`. These are summarized below:
+functions in turn call their corrosponding functions in the
+`espace_tspace_srv` module.
 
 | Operation | Functions    | Notes                                                                      |
 |:----------|:-------------|:---------------------------------------------------------------------------|
@@ -114,7 +171,14 @@ The four input functions result in a call to the `tspool_srv` `gen_server`.
   the tuple and replace those elements with the corresponding function
   values. The processing is performed in a separate process.
 
-### `espace:infile(File)`
+### The worker function
+
+The `espace:worker/1` function is a helper utility that lets the
+application start a worker process in the background. It is similar to
+`eval/1` but does not result in an `out` operation. It is useful for
+starting background processes'
+
+### Reading from a file with `espace:infile(File)`
 
 Normally, the above operations are called via functions within Erlang
 modules, which will need to be compiled when modified.
@@ -131,8 +195,8 @@ file. Below is an example of such a file, which corresponds to the
 
 % start the worker processes
 %
-{eval, {adder1, test_add2, []}}.
-{eval, {adder1, test_sums, []}}.
+{worker, {adder1, test_add2, []}}.	% worker one
+{worker, {adder1, test_sums, []}}.	% worker two
 
 % initial set of numbers
 %
@@ -158,15 +222,16 @@ $ rebar3 shell
 ```
 
 The contents of the file are tuples of the form `{Tag, Term}`, where
-`Tag` is one of `eval`, `out` or `include`. The file is read with
+`Tag` is one of `worker`, `out` or `include`. The file is read with
 `file:consult/1`, so all the rules of that function apply.
 
 The meanings of the three types of tags should, hopefully, be clear to
 the reader:
 
-* `eval` will call `espace:eval/1` with the corresponding `Term`,
+* `worker` will call `espace:worker/1` with the corresponding `Term`,
   which should be of the form `{Mod, Fun, Arg}`
 * `out` will call `espace:out/1` with the corresponding `Term`
 * `include` will recursively call `espace:infile/1`, where `Term`
   is expected to be a valid filename.
 
+---
